@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from "vue"
 import { useFeedStore } from "@/stores/feeds"
+import type { Article } from "@/types"
 
 const store = useFeedStore()
 
@@ -9,7 +10,16 @@ const newFeedUrl = ref("")
 const addFeedError = ref<string | null>(null)
 const addFeedLoading = ref(false)
 
-const selectedFeedArticles = computed(() => store.selectedFeedArticles)
+const showFavorites = ref(false)
+const selectedArticle = ref<Article | null>(null)
+
+const selectedFeedArticles = computed(() => {
+  let articles = store.selectedFeedArticles
+  if (showFavorites.value) {
+    articles = articles.filter((a) => a.is_favorite)
+  }
+  return articles
+})
 const selectedFeedTitle = computed(() => {
   if (store.selectedFeedId === null) return "全部文章"
   const feed = store.feeds.find((f) => f.id === store.selectedFeedId)
@@ -40,8 +50,19 @@ function handleSelectFeed(id: number | null) {
   store.selectFeed(id)
 }
 
-function handleToggleRead(articleId: number) {
-  store.toggleRead(articleId)
+function handleSelectArticle(article: Article) {
+  selectedArticle.value = article
+  if (article && !article.is_read) {
+    store.toggleRead(article.id)
+  }
+}
+
+function handleToggleFavorite(articleId: number) {
+  store.toggleFavorite(articleId)
+}
+
+function handleShowFavorites(show: boolean) {
+  showFavorites.value = show
 }
 </script>
 
@@ -70,10 +91,17 @@ function handleToggleRead(articleId: number) {
       <div class="sidebar-footer">
         <div
           class="feed-item"
-          :class="{ active: store.selectedFeedId === null }"
-          @click="handleSelectFeed(null)"
+          :class="{ active: store.selectedFeedId === null && !showFavorites }"
+          @click="handleSelectFeed(null); handleShowFavorites(false)"
         >
           全部文章
+        </div>
+        <div
+          class="feed-item"
+          :class="{ active: showFavorites }"
+          @click="handleShowFavorites(true)"
+        >
+          已收藏
         </div>
       </div>
     </aside>
@@ -89,16 +117,25 @@ function handleToggleRead(articleId: number) {
           v-for="article in selectedFeedArticles"
           :key="article.id"
           class="article-item"
-          :class="{ unread: !article.is_read }"
-          @click="handleToggleRead(article.id)"
+          :class="{ unread: !article.is_read, selected: selectedArticle?.id === article.id }"
+          @click="handleSelectArticle(article)"
         >
-          <div class="article-title">{{ article.title || "无标题" }}</div>
+          <div class="article-header">
+            <div class="article-title">{{ article.title || "无标题" }}</div>
+            <button
+              class="btn-favorite"
+              :class="{ active: article.is_favorite }"
+              @click.stop="handleToggleFavorite(article.id)"
+            >
+              {{ article.is_favorite ? "★" : "☆" }}
+            </button>
+          </div>
           <div class="article-meta">
             <span class="article-author">{{ article.author || "未知作者" }}</span>
             <span class="article-time">{{ article.published_at || "" }}</span>
           </div>
           <div v-if="article.summary" class="article-summary">
-            {{ article.summary.substring(0, 100) }}{{ article.summary.length > 100 ? "..." : "" }}
+            {{ article.summary.length > 100 ? article.summary.substring(0, 100) + "..." : article.summary }}
           </div>
         </div>
         <div v-if="selectedFeedArticles.length === 0 && !store.loading" class="empty-state">
@@ -109,7 +146,31 @@ function handleToggleRead(articleId: number) {
 
     <!-- Article Detail -->
     <main class="article-detail">
-      <div class="detail-placeholder">
+      <div v-if="selectedArticle" class="detail-content">
+        <div class="detail-header">
+          <h1 class="detail-title">{{ selectedArticle.title || "无标题" }}</h1>
+          <button
+            class="btn-favorite btn-favorite-large"
+            :class="{ active: selectedArticle.is_favorite }"
+            @click="handleToggleFavorite(selectedArticle.id)"
+          >
+            {{ selectedArticle.is_favorite ? "★ 已收藏" : "☆ 收藏" }}
+          </button>
+        </div>
+        <div class="detail-meta">
+          <span class="detail-author">{{ selectedArticle.author || "未知作者" }}</span>
+          <span class="detail-date">{{ selectedArticle.published_at || "" }}</span>
+        </div>
+        <div class="detail-body">
+          {{ selectedArticle.content || selectedArticle.summary || "无内容" }}
+        </div>
+        <div v-if="selectedArticle.url" class="detail-footer">
+          <a :href="selectedArticle.url" target="_blank" rel="noopener noreferrer" class="btn-original">
+            查看原文
+          </a>
+        </div>
+      </div>
+      <div v-else class="detail-placeholder">
         <p>选择一个订阅源查看文章</p>
       </div>
     </main>
@@ -281,11 +342,42 @@ function handleToggleRead(articleId: number) {
   font-weight: 600;
 }
 
+.article-item.selected {
+  background-color: var(--color-surface-4);
+  border-left: 3px solid var(--color-accent-blue);
+}
+
+.article-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .article-title {
   font-size: 14px;
   margin-bottom: 6px;
   line-height: 1.4;
   color: var(--color-text-primary);
+  flex: 1;
+}
+
+.btn-favorite {
+  background: none;
+  border: none;
+  font-size: 16px;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  padding: 2px 4px;
+  transition: color 0.15s;
+}
+
+.btn-favorite:hover {
+  color: #f59e0b;
+}
+
+.btn-favorite.active {
+  color: #f59e0b;
 }
 
 .article-meta {
@@ -318,6 +410,83 @@ function handleToggleRead(articleId: number) {
   justify-content: center;
   color: var(--color-text-muted);
   font-size: 14px;
+}
+
+.detail-content {
+  padding: 24px 32px;
+  max-width: 800px;
+}
+
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.detail-title {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--color-text-primary);
+  flex: 1;
+}
+
+.btn-favorite-large {
+  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-surface-3);
+}
+
+.btn-favorite-large:hover {
+  background: var(--color-surface-3);
+}
+
+.btn-favorite-large.active {
+  color: #f59e0b;
+  border-color: #f59e0b;
+}
+
+.detail-meta {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-surface-3);
+}
+
+.detail-body {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+}
+
+.detail-footer {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-surface-3);
+}
+
+.btn-original {
+  display: inline-block;
+  padding: 10px 20px;
+  background: var(--color-accent-blue);
+  color: white;
+  text-decoration: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 0.15s;
+}
+
+.btn-original:hover {
+  background: #2563eb;
 }
 
 /* Empty State */

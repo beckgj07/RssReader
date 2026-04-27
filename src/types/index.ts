@@ -6,6 +6,7 @@ export interface Feed {
   icon_url: string | null
   category_id: number | null
   created_at: string | null
+  updated_at?: string
 }
 
 export interface Article {
@@ -20,6 +21,7 @@ export interface Article {
   is_read: boolean
   is_favorite: boolean
   created_at: string | null
+  synced_at?: string
 }
 
 export interface Category {
