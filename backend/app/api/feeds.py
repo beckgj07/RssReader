@@ -68,13 +68,47 @@ async def delete_feed(feed_id: int, db: AsyncSession = Depends(get_db)):
     if not feed:
         raise HTTPException(status_code=404, detail="Feed not found")
 
-    # Delete associated articles first
-    articles_result = await db.execute(select(Article).where(Article.feed_id == feed_id))
-    articles = articles_result.scalars().all()
-    for article in articles:
-        await db.delete(article)
-
     await db.delete(feed)
     await db.commit()
 
     return {"message": "Feed deleted successfully"}
+
+
+@router.post("/{feed_id}/refresh")
+async def refresh_feed(feed_id: int, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Feed).where(Feed.id == feed_id))
+    feed = result.scalar_one_or_none()
+    if not feed:
+        raise HTTPException(status_code=404, detail="Feed not found")
+
+    content = await FeedParser.fetch_feed(feed.url)
+    parsed = FeedParser.parse(content)
+
+    # Update feed metadata
+    feed.title = parsed["title"]
+    feed.description = parsed["description"]
+    feed.icon_url = parsed["icon_url"]
+
+    # Get existing article URLs to avoid duplicates
+    existing_result = await db.execute(select(Article.url).where(Article.feed_id == feed_id))
+    existing_urls = set(row[0] for row in existing_result.fetchall())
+
+    # Add new articles
+    new_count = 0
+    for entry in parsed["entries"]:
+        if entry["url"] not in existing_urls:
+            article = Article(
+                feed_id=feed.id,
+                title=entry["title"],
+                url=entry["url"],
+                summary=entry["summary"],
+                content=entry["content"],
+                author=entry["author"],
+                published_at=entry["published_at"]
+            )
+            db.add(article)
+            new_count += 1
+
+    await db.commit()
+
+    return {"message": f"Feed refreshed, {new_count} new articles added"}

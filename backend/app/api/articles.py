@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 from typing import List, Optional
 
 from app.db.database import get_db
@@ -11,7 +12,16 @@ from app.api.schemas import ArticleResponse, ArticleUpdate
 router = APIRouter()
 
 
-@router.get("/", response_model=List[ArticleResponse])
+class ArticleListResponse(BaseModel):
+    items: List[ArticleResponse]
+    total: int
+    has_more: bool
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/", response_model=ArticleListResponse)
 async def list_articles(
     feed_id: Optional[int] = Query(None),
     is_read: Optional[bool] = Query(None),
@@ -21,18 +31,30 @@ async def list_articles(
     db: AsyncSession = Depends(get_db)
 ):
     query = select(Article)
+    count_query = select(func.count(Article.id))
 
     if feed_id is not None:
         query = query.where(Article.feed_id == feed_id)
+        count_query = count_query.where(Article.feed_id == feed_id)
     if is_read is not None:
         query = query.where(Article.is_read == is_read)
+        count_query = count_query.where(Article.is_read == is_read)
     if is_favorite is not None:
         query = query.where(Article.is_favorite == is_favorite)
+        count_query = count_query.where(Article.is_favorite == is_favorite)
 
+    # Get total count
+    total_result = await db.execute(count_query)
+    total = total_result.scalar()
+
+    # Get paginated results
     query = query.order_by(Article.published_at.desc()).offset(skip).limit(limit)
     result = await db.execute(query)
     articles = result.scalars().all()
-    return articles
+
+    has_more = skip + len(articles) < total
+
+    return ArticleListResponse(items=articles, total=total, has_more=has_more)
 
 
 @router.get("/{article_id}", response_model=ArticleResponse)
