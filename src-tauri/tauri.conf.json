@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.rssreader.ai",
   "build": {
+    "devtools": true,
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
@@ -14,10 +15,12 @@
     "windows": [
       {
         "title": "AI RSS Reader",
-        "width": 1200,
+        "width": 1280,
         "height": 800,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "minWidth": 900,
+        "minHeight": 600
       }
     ],
     "security": {
