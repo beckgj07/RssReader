@@ -1,28 +1,47 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, computed } from "vue"
+import { useFeedStore } from "@/stores/feeds"
 
-// Mock data for the 3-panel layout
-const feeds = ref([
-  { id: 1, name: 'Hacker News', unread: 12 },
-  { id: 2, name: 'TechCrunch', unread: 5 },
-  { id: 3, name: 'Reddit r/programming', unread: 8 },
-])
+const store = useFeedStore()
 
-const articles = ref([
-  { id: 1, title: 'New AI Model Achieves State-of-the-Art Results', feed: 'Hacker News', time: '2h ago', unread: true },
-  { id: 2, title: 'Startup Raises $100M for Decentralized Social Network', feed: 'TechCrunch', time: '4h ago', unread: true },
-  { id: 3, title: 'The Future of Web Development in 2026', feed: 'Reddit r/programming', time: '6h ago', unread: false },
-])
+const showAddFeed = ref(false)
+const newFeedUrl = ref("")
+const addFeedError = ref<string | null>(null)
+const addFeedLoading = ref(false)
 
-const selectedArticle = ref<typeof articles.value[0] | null>(null)
+const selectedFeedArticles = computed(() => store.selectedFeedArticles)
+const selectedFeedTitle = computed(() => {
+  if (store.selectedFeedId === null) return "全部文章"
+  const feed = store.feeds.find((f) => f.id === store.selectedFeedId)
+  return feed?.title || "未知订阅源"
+})
 
-const selectArticle = (article: typeof articles.value[0]) => {
-  selectedArticle.value = article
-  article.unread = false
+onMounted(() => {
+  store.loadFeeds()
+})
+
+async function handleAddFeed() {
+  if (!newFeedUrl.value.trim()) return
+
+  addFeedLoading.value = true
+  addFeedError.value = null
+  try {
+    await store.addFeed(newFeedUrl.value.trim())
+    newFeedUrl.value = ""
+    showAddFeed.value = false
+  } catch (e) {
+    addFeedError.value = e instanceof Error ? e.message : "添加订阅源失败"
+  } finally {
+    addFeedLoading.value = false
+  }
 }
 
-const selectFeed = (feed: typeof feeds.value[0]) => {
-  console.log('Selected feed:', feed.name)
+function handleSelectFeed(id: number | null) {
+  store.selectFeed(id)
+}
+
+function handleToggleRead(articleId: number) {
+  store.toggleRead(articleId)
 }
 </script>
 
@@ -31,64 +50,89 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
     <!-- Sidebar - Feed List -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <h2>Feeds</h2>
+        <button class="btn-add-feed" @click="showAddFeed = true">添加订阅源</button>
       </div>
       <nav class="feed-list">
-        <button
-          v-for="feed in feeds"
+        <div
+          v-for="feed in store.feeds"
           :key="feed.id"
           class="feed-item"
-          :class="{ active: feed.unread > 0 }"
-          @click="selectFeed(feed)"
+          :class="{ active: store.selectedFeedId === feed.id }"
+          @click="handleSelectFeed(feed.id)"
         >
-          <span class="feed-name">{{ feed.name }}</span>
-          <span v-if="feed.unread" class="feed-badge">{{ feed.unread }}</span>
-        </button>
+          <span class="feed-icon">{{ (feed.title || feed.url)[0]?.toUpperCase() }}</span>
+          <span class="feed-title">{{ feed.title || feed.url }}</span>
+        </div>
+        <div v-if="store.feeds.length === 0 && !store.loading" class="empty-state">
+          暂无订阅源
+        </div>
       </nav>
+      <div class="sidebar-footer">
+        <div
+          class="feed-item"
+          :class="{ active: store.selectedFeedId === null }"
+          @click="handleSelectFeed(null)"
+        >
+          全部文章
+        </div>
+      </div>
     </aside>
 
     <!-- Article List -->
     <section class="article-list">
       <div class="article-list-header">
-        <h2>Articles</h2>
+        <h2>{{ selectedFeedTitle }}</h2>
+        <span v-if="store.loading" class="loading-indicator">加载中...</span>
       </div>
       <div class="articles">
-        <button
-          v-for="article in articles"
+        <div
+          v-for="article in selectedFeedArticles"
           :key="article.id"
           class="article-item"
-          :class="{ unread: article.unread, selected: selectedArticle?.id === article.id }"
-          @click="selectArticle(article)"
+          :class="{ unread: !article.is_read }"
+          @click="handleToggleRead(article.id)"
         >
-          <div class="article-title">{{ article.title }}</div>
+          <div class="article-title">{{ article.title || "无标题" }}</div>
           <div class="article-meta">
-            <span class="article-feed">{{ article.feed }}</span>
-            <span class="article-time">{{ article.time }}</span>
+            <span class="article-author">{{ article.author || "未知作者" }}</span>
+            <span class="article-time">{{ article.published_at || "" }}</span>
           </div>
-        </button>
+          <div v-if="article.summary" class="article-summary">
+            {{ article.summary.substring(0, 100) }}{{ article.summary.length > 100 ? "..." : "" }}
+          </div>
+        </div>
+        <div v-if="selectedFeedArticles.length === 0 && !store.loading" class="empty-state">
+          暂无文章
+        </div>
       </div>
     </section>
 
     <!-- Article Detail -->
     <main class="article-detail">
-      <template v-if="selectedArticle">
-        <article class="detail-content">
-          <h1 class="detail-title">{{ selectedArticle.title }}</h1>
-          <div class="detail-meta">
-            <span>{{ selectedArticle.feed }}</span>
-            <span>{{ selectedArticle.time }}</span>
-          </div>
-          <div class="detail-body">
-            <p>Article content would be displayed here. This is a placeholder for the article detail view.</p>
-          </div>
-        </article>
-      </template>
-      <template v-else>
-        <div class="detail-placeholder">
-          <p>Select an article to read</p>
-        </div>
-      </template>
+      <div class="detail-placeholder">
+        <p>选择一个订阅源查看文章</p>
+      </div>
     </main>
+
+    <!-- Add Feed Modal -->
+    <div v-if="showAddFeed" class="modal-overlay" @click.self="showAddFeed = false">
+      <div class="modal">
+        <h3>添加订阅源</h3>
+        <input
+          v-model="newFeedUrl"
+          type="url"
+          placeholder="输入 RSS URL，例如 https://example.com/feed.xml"
+          @keyup.enter="handleAddFeed"
+        />
+        <div v-if="addFeedError" class="error-message">{{ addFeedError }}</div>
+        <div class="modal-actions">
+          <button class="btn-primary" :disabled="addFeedLoading" @click="handleAddFeed">
+            {{ addFeedLoading ? "添加中..." : "添加" }}
+          </button>
+          <button class="btn-secondary" @click="showAddFeed = false">取消</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -103,8 +147,8 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
 
 /* Sidebar */
 .sidebar {
-  width: 220px;
-  min-width: 220px;
+  width: 240px;
+  min-width: 240px;
   background-color: var(--color-surface-2);
   border-right: 1px solid var(--color-surface-3);
   display: flex;
@@ -112,16 +156,24 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
 }
 
 .sidebar-header {
-  padding: 20px 16px;
-  border-bottom: 1px solid var(--color-surface-3);
+  padding: 16px;
 }
 
-.sidebar-header h2 {
+.btn-add-feed {
+  width: 100%;
+  padding: 10px 16px;
+  background: var(--color-accent-blue);
+  color: white;
+  border: none;
+  border-radius: 6px;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.btn-add-feed:hover {
+  background: #2563eb;
 }
 
 .feed-list {
@@ -131,20 +183,15 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
 }
 
 .feed-item {
-  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
   padding: 10px 12px;
   margin-bottom: 4px;
-  background: transparent;
-  border: none;
   border-radius: 6px;
-  color: var(--color-text-primary);
-  font-size: 14px;
   cursor: pointer;
   transition: background-color 0.15s;
-  text-align: left;
+  font-size: 14px;
 }
 
 .feed-item:hover {
@@ -152,22 +199,41 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
 }
 
 .feed-item.active {
-  background-color: var(--color-surface-3);
+  background-color: var(--color-surface-4);
 }
 
-.feed-badge {
-  background-color: var(--color-accent-blue);
-  color: white;
-  font-size: 11px;
+.feed-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--color-accent-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
   font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.feed-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-footer {
+  padding: 8px;
+  border-top: 1px solid var(--color-surface-3);
+}
+
+.sidebar-footer .feed-item {
+  color: var(--color-text-secondary);
 }
 
 /* Article List */
 .article-list {
-  width: 320px;
-  min-width: 320px;
+  width: 340px;
+  min-width: 340px;
   background-color: var(--color-surface-2);
   border-right: 1px solid var(--color-surface-3);
   display: flex;
@@ -175,8 +241,11 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
 }
 
 .article-list-header {
-  padding: 20px 16px;
+  padding: 16px;
   border-bottom: 1px solid var(--color-surface-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .article-list-header h2 {
@@ -187,30 +256,25 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
   letter-spacing: 0.05em;
 }
 
+.loading-indicator {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
 .articles {
   flex: 1;
   overflow-y: auto;
 }
 
 .article-item {
-  width: 100%;
   padding: 14px 16px;
-  background: transparent;
-  border: none;
   border-bottom: 1px solid var(--color-surface-3);
-  color: var(--color-text-primary);
   cursor: pointer;
   transition: background-color 0.15s;
-  text-align: left;
 }
 
 .article-item:hover {
   background-color: var(--color-surface-3);
-}
-
-.article-item.selected {
-  background-color: var(--color-surface-3);
-  border-left: 3px solid var(--color-accent-blue);
 }
 
 .article-item.unread .article-title {
@@ -221,6 +285,7 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
   font-size: 14px;
   margin-bottom: 6px;
   line-height: 1.4;
+  color: var(--color-text-primary);
 }
 
 .article-meta {
@@ -228,6 +293,15 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
   gap: 12px;
   font-size: 12px;
   color: var(--color-text-muted);
+  margin-bottom: 6px;
+}
+
+.article-summary {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Article Detail */
@@ -237,40 +311,115 @@ const selectFeed = (feed: typeof feeds.value[0]) => {
   overflow-y: auto;
 }
 
-.detail-content {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 40px 24px;
-}
-
-.detail-title {
-  font-size: 28px;
-  font-weight: 700;
-  margin-bottom: 16px;
-  line-height: 1.3;
-}
-
-.detail-meta {
-  display: flex;
-  gap: 16px;
-  color: var(--color-text-muted);
-  font-size: 14px;
-  margin-bottom: 24px;
-  padding-bottom: 24px;
-  border-bottom: 1px solid var(--color-surface-3);
-}
-
-.detail-body {
-  font-size: 16px;
-  line-height: 1.7;
-  color: var(--color-text-primary);
-}
-
 .detail-placeholder {
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+/* Empty State */
+.empty-state {
+  padding: 20px;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+/* Modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: var(--color-surface-2);
+  padding: 24px;
+  border-radius: 12px;
+  width: 420px;
+  border: 1px solid var(--color-surface-3);
+}
+
+.modal h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 16px;
+  color: var(--color-text-primary);
+}
+
+.modal input {
+  width: 100%;
+  padding: 12px 14px;
+  background: var(--color-surface-1);
+  border: 1px solid var(--color-surface-3);
+  border-radius: 8px;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+.modal input:focus {
+  outline: none;
+  border-color: var(--color-accent-blue);
+}
+
+.modal input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.error-message {
+  color: #ef4444;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.btn-primary {
+  padding: 10px 20px;
+  background: var(--color-accent-blue);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #2563eb;
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  padding: 10px 20px;
+  background: var(--color-surface-3);
+  color: var(--color-text-primary);
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.btn-secondary:hover {
+  background: var(--color-surface-4);
 }
 </style>

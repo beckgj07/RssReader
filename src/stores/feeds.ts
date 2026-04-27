@@ -1,0 +1,123 @@
+import { defineStore } from "pinia"
+import { ref, computed } from "vue"
+import type { Feed, Article } from "@/types"
+import { api } from "@/services/api"
+
+export const useFeedStore = defineStore("feeds", () => {
+  const feeds = ref<Feed[]>([])
+  const articles = ref<Article[]>([])
+  const selectedFeedId = ref<number | null>(null)
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+
+  const selectedFeedArticles = computed(() => {
+    if (selectedFeedId.value === null) return articles.value
+    return articles.value.filter((a) => a.feed_id === selectedFeedId.value)
+  })
+
+  async function loadFeeds() {
+    loading.value = true
+    error.value = null
+    try {
+      const [feedsData, articlesData] = await Promise.all([
+        api.feeds.list(),
+        api.articles.list({ limit: 100 }),
+      ])
+      feeds.value = feedsData
+      articles.value = articlesData.items
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : "Failed to load feeds"
+      console.error("Failed to load feeds:", e)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function addFeed(url: string) {
+    loading.value = true
+    error.value = null
+    try {
+      const feed = await api.feeds.create(url)
+      feeds.value.unshift(feed)
+      // Load articles for the new feed
+      const articlesData = await api.articles.list({ feed_id: feed.id, limit: 100 })
+      articles.value = [...articles.value, ...articlesData.items]
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : "Failed to add feed"
+      console.error("Failed to add feed:", e)
+      throw e
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function removeFeed(id: number) {
+    loading.value = true
+    error.value = null
+    try {
+      await api.feeds.delete(id)
+      feeds.value = feeds.value.filter((f) => f.id !== id)
+      articles.value = articles.value.filter((a) => a.feed_id !== id)
+      if (selectedFeedId.value === id) {
+        selectedFeedId.value = null
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : "Failed to remove feed"
+      console.error("Failed to remove feed:", e)
+      throw e
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function toggleRead(id: number) {
+    const article = articles.value.find((a) => a.id === id)
+    if (article) {
+      const newValue = !article.is_read
+      // Optimistic update
+      article.is_read = newValue
+      try {
+        await api.articles.update(id, { is_read: newValue })
+      } catch (e) {
+        // Revert on error
+        article.is_read = !newValue
+        console.error("Failed to toggle read:", e)
+      }
+    }
+  }
+
+  async function toggleFavorite(id: number) {
+    const article = articles.value.find((a) => a.id === id)
+    if (article) {
+      const newValue = !article.is_favorite
+      // Optimistic update
+      article.is_favorite = newValue
+      try {
+        await api.articles.update(id, { is_favorite: newValue })
+      } catch (e) {
+        // Revert on error
+        article.is_favorite = !newValue
+        console.error("Failed to toggle favorite:", e)
+      }
+    }
+  }
+
+  function selectFeed(id: number | null) {
+    selectedFeedId.value = id
+  }
+
+  return {
+    feeds,
+    articles,
+    selectedFeedId,
+    selectedFeedArticles,
+    loading,
+    error,
+    loadFeeds,
+    addFeed,
+    removeFeed,
+    toggleRead,
+    toggleFavorite,
+    selectFeed,
+  }
+})
