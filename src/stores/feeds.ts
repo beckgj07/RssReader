@@ -3,6 +3,7 @@ import { ref, computed } from "vue"
 import type { Feed, Article } from "@/types"
 import { api } from "@/services/api"
 import * as localDb from "@/services/localDb"
+import * as syncService from "@/services/sync"
 
 export const useFeedStore = defineStore("feeds", () => {
   const feeds = ref<Feed[]>([])
@@ -53,12 +54,20 @@ export const useFeedStore = defineStore("feeds", () => {
       }
       // Then sync with API in background
       try {
-        const [apiFeedsData, apiArticlesData] = await Promise.all([
-          api.feeds.list(),
-          api.articles.list({ limit: 100 }),
-        ])
+        // Push local changes first, then pull server changes
+        const { pulled } = await syncService.full()
+        // Reload feeds list after sync
+        const apiFeedsData = await api.feeds.list()
         feeds.value = apiFeedsData
-        articles.value = apiArticlesData.items
+        // Merge server changes with local articles
+        // Update existing articles by ID, keep local articles not in pull, add new articles
+        const serverArticleIds = new Set(pulled.articles.map(a => a.id))
+        const mergedArticles = articles.value.map(localArticle => {
+          const serverArticle = pulled.articles.find(a => a.id === localArticle.id)
+          return serverArticle || localArticle
+        })
+        const newArticles = pulled.articles.filter(a => !serverArticleIds.has(a.id))
+        articles.value = [...mergedArticles, ...newArticles]
         // Persist to localDb
         for (const feed of apiFeedsData) {
           await localDb.saveFeed({
@@ -69,8 +78,9 @@ export const useFeedStore = defineStore("feeds", () => {
             category_id: feed.category_id,
           })
         }
-        for (const article of apiArticlesData.items) {
+        for (const article of articles.value) {
           await localDb.saveArticle({
+            id: article.id,
             feed_id: article.feed_id,
             title: article.title,
             url: article.url,
