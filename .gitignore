@@ -25,3 +25,31 @@ dist-ssr
 
 # Tauri
 src-tauri/target
+src-tauri/gen
+src-tauri/Cargo.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.db
+rss_reader.db
+*.egg-info/
+venv/
+.venv/
+
+# Build artifacts
+*.exe
+*.msi
+*.dmg
+*.deb
+*.AppImage
+
+# OS
+Thumbs.db
+ehthumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+*.swp

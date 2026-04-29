@@ -1,0 +1,13 @@
+{
+  "$schema": "https://v2.tauri.app/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capabilities for AI RSS Reader",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "sql:default",
+    "http:default",
+    "core:window:default"
+  ]
+}

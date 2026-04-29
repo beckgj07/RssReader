@@ -12,6 +12,7 @@ const addFeedLoading = ref(false)
 
 const showFavorites = ref(false)
 const selectedArticle = ref<Article | null>(null)
+const refreshingFeedId = ref<number | null>(null)
 
 const selectedFeedArticles = computed(() => {
   let articles = store.selectedFeedArticles
@@ -64,6 +65,26 @@ function handleToggleFavorite(articleId: number) {
 function handleShowFavorites(show: boolean) {
   showFavorites.value = show
 }
+
+async function handleRefreshFeed(feedId: number) {
+  refreshingFeedId.value = feedId
+  try {
+    await store.refreshFeed(feedId)
+  } catch (e) {
+    console.error("刷新失败:", e)
+  } finally {
+    refreshingFeedId.value = null
+  }
+}
+
+async function handleDeleteFeed(feedId: number) {
+  if (!confirm("确定要删除这个订阅源吗？相关文章也会被删除。")) return
+  try {
+    await store.removeFeed(feedId)
+  } catch (e) {
+    console.error("删除失败:", e)
+  }
+}
 </script>
 
 <template>
@@ -83,6 +104,24 @@ function handleShowFavorites(show: boolean) {
         >
           <span class="feed-icon">{{ (feed.title || feed.url)[0]?.toUpperCase() }}</span>
           <span class="feed-title">{{ feed.title || feed.url }}</span>
+          <div class="feed-actions" @click.stop>
+            <button
+              class="btn-icon"
+              :class="{ spinning: refreshingFeedId === feed.id }"
+              :disabled="refreshingFeedId === feed.id"
+              @click="handleRefreshFeed(feed.id)"
+              title="刷新"
+            >
+              🔄
+            </button>
+            <button
+              class="btn-icon btn-delete"
+              @click="handleDeleteFeed(feed.id)"
+              title="删除"
+            >
+              🗑️
+            </button>
+          </div>
         </div>
         <div v-if="store.feeds.length === 0 && !store.loading" class="empty-state">
           暂无订阅源
@@ -161,9 +200,7 @@ function handleShowFavorites(show: boolean) {
           <span class="detail-author">{{ selectedArticle.author || "未知作者" }}</span>
           <span class="detail-date">{{ selectedArticle.published_at || "" }}</span>
         </div>
-        <div class="detail-body">
-          {{ selectedArticle.content || selectedArticle.summary || "无内容" }}
-        </div>
+        <div class="detail-body" v-html="selectedArticle.content || selectedArticle.summary || '无内容'"></div>
         <div v-if="selectedArticle.url" class="detail-footer">
           <a :href="selectedArticle.url" target="_blank" rel="noopener noreferrer" class="btn-original">
             查看原文
@@ -280,6 +317,51 @@ function handleShowFavorites(show: boolean) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
+}
+
+.feed-actions {
+  display: none;
+  gap: 4px;
+}
+
+.feed-item:hover .feed-actions {
+  display: flex;
+}
+
+.btn-icon {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  opacity: 0.6;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.btn-icon:hover {
+  opacity: 1;
+  background-color: var(--color-surface-4);
+}
+
+.btn-icon:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.btn-icon.spinning {
+  animation: spin 1s linear infinite;
+  opacity: 1;
+}
+
+.btn-delete:hover {
+  color: #ef4444;
 }
 
 .sidebar-footer {
@@ -464,7 +546,57 @@ function handleShowFavorites(show: boolean) {
   font-size: 15px;
   line-height: 1.7;
   color: var(--color-text-primary);
-  white-space: pre-wrap;
+}
+
+.detail-body :deep(img) {
+  max-width: 100%;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 16px 0;
+  display: block;
+}
+
+.detail-body :deep(p) {
+  margin-bottom: 16px;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.detail-body :deep(a) {
+  color: var(--color-accent-blue);
+  text-decoration: none;
+}
+
+.detail-body :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.detail-body :deep(h1),
+.detail-body :deep(h2),
+.detail-body :deep(h3) {
+  margin: 24px 0 12px 0;
+  font-weight: 600;
+}
+
+.detail-body :deep(pre) {
+  background: var(--color-surface-2);
+  padding: 16px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+.detail-body :deep(code) {
+  font-family: 'Fira Code', monospace;
+  font-size: 13px;
+}
+
+.detail-body :deep(blockquote) {
+  border-left: 3px solid var(--color-accent-blue);
+  margin: 16px 0;
+  padding-left: 16px;
+  color: var(--color-text-secondary);
 }
 
 .detail-footer {

@@ -3,7 +3,13 @@ import { ref, computed } from "vue"
 import type { Feed, Article } from "@/types"
 import { api } from "@/services/api"
 import * as localDb from "@/services/localDb"
-import * as syncService from "@/services/sync"
+
+// 日志工具
+const logger = {
+  info: (message: string, data?: unknown) => console.log(`[STORE] ${message}`, data ?? ""),
+  warn: (message: string, data?: unknown) => console.warn(`[STORE WARN] ${message}`, data ?? ""),
+  error: (message: string, error?: unknown) => console.error(`[STORE ERROR] ${message}`, error ?? ""),
+}
 
 export const useFeedStore = defineStore("feeds", () => {
   const feeds = ref<Feed[]>([])
@@ -21,54 +27,26 @@ export const useFeedStore = defineStore("feeds", () => {
     loading.value = true
     error.value = null
     try {
-      // Load from localDb first for offline-first
-      const [localFeeds, localArticles] = await Promise.all([
-        localDb.getFeeds(),
-        localDb.getArticles(),
-      ])
-      if (localFeeds.length > 0) {
-        feeds.value = localFeeds.map(f => ({
-          id: f.id!,
-          url: f.url,
-          title: f.title || "",
-          description: f.description,
-          icon_url: f.icon_url,
-          category_id: f.category_id,
-          created_at: f.created_at || null,
-          updated_at: f.updated_at ?? undefined,
-        }))
-        articles.value = localArticles.map(a => ({
-          id: a.id!,
-          feed_id: a.feed_id,
-          title: a.title || "",
-          url: a.url || "",
-          summary: a.summary,
-          content: null,
-          author: a.author,
-          published_at: a.published_at,
-          is_read: Boolean(a.is_read),
-          is_favorite: Boolean(a.is_favorite),
-          created_at: a.created_at || null,
-          synced_at: undefined,
-        }))
-      }
-      // Then sync with API in background
+      // Load from API first (backend is source of truth)
       try {
-        // Push local changes first, then pull server changes
-        const { pulled } = await syncService.full()
-        // Reload feeds list after sync
         const apiFeedsData = await api.feeds.list()
         feeds.value = apiFeedsData
-        // Merge server changes with local articles
-        // Update existing articles by ID, keep local articles not in pull, add new articles
-        const serverArticleIds = new Set(pulled.articles.map(a => a.id))
-        const mergedArticles = articles.value.map(localArticle => {
-          const serverArticle = pulled.articles.find(a => a.id === localArticle.id)
-          return serverArticle || localArticle
-        })
-        const newArticles = pulled.articles.filter(a => !serverArticleIds.has(a.id))
-        articles.value = [...mergedArticles, ...newArticles]
-        // Persist to localDb
+        logger.info(`从后端加载 ${apiFeedsData.length} 个订阅源`)
+
+        // Load articles for all feeds
+        const allArticles: Article[] = []
+        for (const feed of apiFeedsData) {
+          try {
+            const articlesData = await api.articles.list({ feed_id: feed.id, limit: 100 })
+            allArticles.push(...articlesData.items)
+          } catch (e) {
+            logger.warn(`加载订阅源 ${feed.id} 的文章失败`, e)
+          }
+        }
+        articles.value = allArticles
+        logger.info(`共加载 ${allArticles.length} 篇文章`)
+
+        // Persist to localDb for offline
         for (const feed of apiFeedsData) {
           await localDb.saveFeed({
             url: feed.url,
@@ -78,7 +56,7 @@ export const useFeedStore = defineStore("feeds", () => {
             category_id: feed.category_id,
           })
         }
-        for (const article of articles.value) {
+        for (const article of allArticles) {
           await localDb.saveArticle({
             id: article.id,
             feed_id: article.feed_id,
@@ -92,15 +70,44 @@ export const useFeedStore = defineStore("feeds", () => {
           })
         }
       } catch (apiError) {
-        // If API fails but we have local data, just use local data
-        if (feeds.value.length === 0) {
+        logger.warn("API 请求失败，尝试使用本地数据", apiError)
+        // Fallback to localDb if API fails
+        const [localFeeds, localArticles] = await Promise.all([
+          localDb.getFeeds(),
+          localDb.getArticles(),
+        ])
+        if (localFeeds.length > 0) {
+          feeds.value = localFeeds.map(f => ({
+            id: f.id!,
+            url: f.url,
+            title: f.title || "",
+            description: f.description,
+            icon_url: f.icon_url,
+            category_id: f.category_id,
+            created_at: f.created_at || null,
+            updated_at: f.updated_at ?? undefined,
+          }))
+          articles.value = localArticles.map(a => ({
+            id: a.id!,
+            feed_id: a.feed_id,
+            title: a.title || "",
+            url: a.url || "",
+            summary: a.summary,
+            content: null,
+            author: a.author,
+            published_at: a.published_at,
+            is_read: Boolean(a.is_read),
+            is_favorite: Boolean(a.is_favorite),
+            created_at: a.created_at || null,
+            synced_at: undefined,
+          }))
+        } else {
           throw apiError
         }
-        console.warn("API sync failed, using local data:", apiError)
       }
     } catch (e) {
-      error.value = e instanceof Error ? e.message : "Failed to load feeds"
-      console.error("Failed to load feeds:", e)
+      error.value = e instanceof Error ? e.message : "加载订阅源失败"
+      logger.error("加载订阅源异常", e)
     } finally {
       loading.value = false
     }
@@ -137,8 +144,8 @@ export const useFeedStore = defineStore("feeds", () => {
         })
       }
     } catch (e) {
-      error.value = e instanceof Error ? e.message : "Failed to add feed"
-      console.error("Failed to add feed:", e)
+      error.value = e instanceof Error ? e.message : "添加订阅源失败"
+      logger.error("添加订阅源异常", e)
       throw e
     } finally {
       loading.value = false
@@ -159,8 +166,8 @@ export const useFeedStore = defineStore("feeds", () => {
       await localDb.deleteArticlesByFeed(id)
       await localDb.deleteFeed(id)
     } catch (e) {
-      error.value = e instanceof Error ? e.message : "Failed to remove feed"
-      console.error("Failed to remove feed:", e)
+      error.value = e instanceof Error ? e.message : "删除订阅源失败"
+      logger.error("删除订阅源异常", e)
       throw e
     } finally {
       loading.value = false
@@ -175,14 +182,14 @@ export const useFeedStore = defineStore("feeds", () => {
       article.is_read = newValue
       // Persist to local DB immediately for offline-first
       localDb.updateArticleRead(id, newValue).catch((e) => {
-        console.error("Failed to persist read state to local DB:", e)
+        logger.error("保存已读状态到本地数据库失败", e)
       })
       try {
         await api.articles.update(id, { is_read: newValue })
       } catch (e) {
         // Revert on error
         article.is_read = !newValue
-        console.error("Failed to toggle read:", e)
+        logger.error("更新已读状态失败", e)
       }
     }
   }
@@ -195,15 +202,35 @@ export const useFeedStore = defineStore("feeds", () => {
       article.is_favorite = newValue
       // Persist to local DB immediately for offline-first
       localDb.updateArticleFavorite(id, newValue).catch((e) => {
-        console.error("Failed to persist favorite state to local DB:", e)
+        logger.error("保存收藏状态到本地数据库失败", e)
       })
       try {
         await api.articles.update(id, { is_favorite: newValue })
       } catch (e) {
         // Revert on error
         article.is_favorite = !newValue
-        console.error("Failed to toggle favorite:", e)
+        logger.error("更新收藏状态失败", e)
       }
+    }
+  }
+
+  async function refreshFeed(id: number) {
+    loading.value = true
+    error.value = null
+    try {
+      await api.feeds.refresh(id)
+      // Reload articles for this feed
+      const articlesData = await api.articles.list({ feed_id: id, limit: 100 })
+      // Remove old articles for this feed and add new ones
+      articles.value = articles.value.filter((a) => a.feed_id !== id)
+      articles.value = [...articles.value, ...articlesData.items]
+      logger.info(`刷新订阅源 ${id} 成功，获取 ${articlesData.items.length} 篇文章`)
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : "刷新订阅源失败"
+      logger.error("刷新订阅源异常", e)
+      throw e
+    } finally {
+      loading.value = false
     }
   }
 
@@ -221,6 +248,7 @@ export const useFeedStore = defineStore("feeds", () => {
     loadFeeds,
     addFeed,
     removeFeed,
+    refreshFeed,
     toggleRead,
     toggleFavorite,
     selectFeed,

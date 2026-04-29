@@ -1,8 +1,16 @@
 import type { Feed, ArticleListResponse } from "@/types"
 
-const API_BASE = "http://localhost:8000"
+// 使用原生 fetch（后端已配置 CORS 允许所有来源）
+const API_BASE = "http://localhost:8001/api"
+
+// 日志工具
+const logger = {
+  info: (message: string, data?: unknown) => console.log(`[API] ${message}`, data ?? ""),
+  error: (message: string, error?: unknown) => console.error(`[API ERROR] ${message}`, error ?? ""),
+}
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  logger.info(`请求: ${options?.method ?? "GET"} ${url}`)
   const response = await fetch(url, {
     ...options,
     headers: {
@@ -11,10 +19,14 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
     },
   })
   if (!response.ok) {
-    const error = await response.text()
-    throw new Error(`HTTP ${response.status}: ${error}`)
+    const errorText = await response.text()
+    const errorMsg = `HTTP ${response.status}: ${errorText}`
+    logger.error(`请求失败: ${url}`, errorMsg)
+    throw new Error(`请求失败: ${response.status}`)
   }
-  return response.json()
+  const data = await response.json()
+  logger.info(`响应成功: ${url}`)
+  return data
 }
 
 export const api = {

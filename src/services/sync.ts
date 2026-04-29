@@ -7,6 +7,12 @@ import type { Article } from "@/types"
 
 const LAST_SYNC_KEY = "last_sync_timestamp"
 
+// 日志工具
+const logger = {
+  info: (message: string, data?: unknown) => console.log(`[SYNC] ${message}`, data ?? ""),
+  error: (message: string, error?: unknown) => console.error(`[SYNC ERROR] ${message}`, error ?? ""),
+}
+
 export interface ArticleChange {
   id: number
   is_read?: boolean
@@ -42,6 +48,7 @@ export function saveLastSync(timestamp: string): void {
  */
 export async function pull(): Promise<PullResult> {
   const lastSync = getLastSync()
+  logger.info(`开始拉取同步，last_sync=${lastSync ?? "无"}`)
 
   // Fetch changes from server
   const response = await fetch(
@@ -49,10 +56,13 @@ export async function pull(): Promise<PullResult> {
   )
 
   if (!response.ok) {
-    throw new Error(`Pull failed: ${response.status}`)
+    const errorMsg = `拉取失败: HTTP ${response.status}`
+    logger.error(errorMsg)
+    throw new Error("拉取服务器变更失败，请检查网络连接")
   }
 
   const data: PullResult = await response.json()
+  logger.info(`成功拉取 ${data.articles.length} 篇文章`)
 
   // Update local DB with server changes
   for (const article of data.articles) {
@@ -93,7 +103,9 @@ export async function push(changes: ArticleChange[]): Promise<PushResult> {
   })
 
   if (!response.ok) {
-    throw new Error(`Push failed: ${response.status}`)
+    const errorMsg = `推送失败: HTTP ${response.status}`
+    logger.error(errorMsg)
+    throw new Error("推送本地变更失败，请检查网络连接")
   }
 
   return response.json()
